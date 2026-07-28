@@ -1,0 +1,270 @@
+# =================================================================================
+# PHASMOPHOBIA MINIGAME ENGINE (v1.0 - STABLE BUILD)
+# =================================================================================
+
+# ---------------------------------------------------------------------------------
+# 1. INITIALIZATION & GHOST DATA MATRIX, REGIONS
+# ---------------------------------------------------------------------------------
+on script load:
+    delete {phasmo::ghost_types::*}
+
+    # Register all 15 Ghost Types and their unique Evidence Trios
+    registerGhost("Husk", "EMF-5", "Freezing", "Footprints")
+    registerGhost("Static", "EMF-5", "Spirit Box", "Notebook")
+    registerGhost("Ashbloom", "EMF-5", "Candles", "Wilted Flower")
+    registerGhost("Static Howl", "EMF-5", "Ghost Orb", "Ghost Sounds")
+    registerGhost("Chillwhisper", "Freezing", "Spirit Box", "Candles")
+    registerGhost("Frostlens", "Freezing", "Notebook", "Ghost Orb")
+    registerGhost("Frostwail", "Freezing", "Wilted Flower", "Ghost Sounds")
+    registerGhost("Wanderbloom", "Footprints", "Spirit Box", "Wilted Flower")
+    registerGhost("Inkwhisper", "Footprints", "Notebook", "Ghost Sounds")
+    registerGhost("Cinderlens", "Footprints", "Candles", "Ghost Orb")
+    registerGhost("Bloomvoice", "Spirit Box", "Wilted Flower", "Ghost Orb")
+    registerGhost("Waxwhisper", "Notebook", "Candles", "Ghost Sounds")
+    registerGhost("Frostshade", "Freezing", "Footprints", "Ghost Orb")
+    registerGhost("Rimewhisper", "EMF-5", "Freezing", "Ghost Sounds")
+    registerGhost("Witherspeak", "Spirit Box", "Notebook", "Wilted Flower")
+
+    set {maps::tanglewood::rooms::*} to "tanglewoodgarage", "tanglewoodlivingroom", "tanglewooddiningroom", "tanglewoodkitchen", "tanglewoodbedroom", and "tanglewoodentrance"
+
+
+function registerGhost(name: text, ev1: text, ev2: text, ev3: text):
+    add {_name} to {phasmo::ghost_types::*}
+    set {phasmo::ghost::%{_name}%::ev1} to {_ev1}
+    set {phasmo::ghost::%{_name}%::ev2} to {_ev2}
+    set {phasmo::ghost::%{_name}%::ev3} to {_ev3}
+
+# ---------------------------------------------------------------------------------
+# 2. GAME CONTROL COMMANDS
+# ---------------------------------------------------------------------------------
+command /phasmo <text> [<player>]:
+    permission: op
+    trigger:
+        if arg-1 is "start":
+            set {phasmo::game::active} to true
+            set {phasmo::game::hunting} to false
+            set {phasmo::fuse::status} to true
+            set {phasmo::fuse::lights_on} to 0
+
+            # Select random Ghost and Ghost Room
+            set {phasmo::game::current_ghost} to random element of {phasmo::ghost_types::*}
+            set {phasmo::game::ghost_room} to random element of {maps::tanglewood::rooms::*}
+
+            loop all players:
+                set {phasmo::playing::%uuid of loop-player%} to true
+                set {phasmo::sanity::%uuid of loop-player%} to 100
+                send "&a&l[Phasmo] &7Investigation started! The ghost room is set at your origin." to loop-player
+
+            send "&e[DEBUG] Ghost chosen: %{phasmo::game::current_ghost}%" to player
+
+        else if arg-1 is "stop":
+            set {phasmo::game::active} to false
+            set {phasmo::game::hunting} to false
+            broadcast "&c&l[Phasmo] &7The investigation has ended."
+
+        else if arg-1 is "givealltools":
+            set {_p} to player
+            give 1 of clock named "&bSanity Watch" to {_p}
+            give 1 of iron ingot named "&eEMF Detector" to {_p}
+            give 1 of blaze rod named "&3Thermometer" to {_p}
+            give 1 of amethyst shard named "&9Blue Light" to {_p}
+            give 1 of radio named "&dSpirit Box" to {_p}
+            give 1 of paper named "&fGhost Notebook" to {_p}
+            give 1 of flower pot named "&aFlower Pot" to {_p}
+            give 1 of candle named "&6Candle" to {_p}
+            give 1 of sugar named "&fSalt Shaker" to {_p}
+            give 1 of armor stand named "&cCrucifix" to {_p}
+            give 1 of music disc 5 named "&4Jack in the Box" to {_p}
+            give 1 of dark oak sign named "&6Ouija Board" to {_p}
+            give 1 of glass pane named "&bHaunted Mirror" to {_p}
+
+# ---------------------------------------------------------------------------------
+# 3. GAME TIMER LOOP (Sanity & Hunt Handler)
+# ---------------------------------------------------------------------------------
+every 5 seconds:
+    if {phasmo::game::active} is true:
+        if {phasmo::game::hunting} is false:
+            set {_totalSanity} to 0
+            set {_count} to 0
+
+            loop all players:
+                if {phasmo::playing::%uuid of loop-player%} is true:
+                    # Sanity slowly drains over time inside
+                    if {phasmo::sanity::%uuid of loop-player%} > 0:
+                        subtract 1 from {phasmo::sanity::%uuid of loop-player%}
+
+                    add {phasmo::sanity::%uuid of loop-player%} to {_totalSanity}
+                    add 1 to {_count}
+
+            if {_count} > 0:
+                set {phasmo::game::avg_sanity} to {_totalSanity} / {_count}
+
+                # Check for Hunt Phase
+                # Lower average sanity = drastically higher chance of hunt
+                set {_huntChance} to (100 - {phasmo::game::avg_sanity}) / 2
+                set {_roll} to random integer between 1 and 100
+
+                if {_roll} <= {_huntChance}:
+                    triggerGhostHunt()
+
+function triggerGhostHunt():
+    # Check Crucifix protection near ghost room
+    if {phasmo::crucifix_placed} is true:
+        set {phasmo::crucifix_placed} to false
+        broadcast "&c&l[!] &7The Crucifix burned away, preventing the ghost hunt!"
+        stop
+
+    set {phasmo::game::hunting} to true
+    broadcast "&c&l[!] THE GHOST IS HUNTING! FIND A LOCKER!"
+
+    # Play spooky hunt sound
+    loop all players:
+        if {phasmo::playing::%uuid of loop-player%} is true:
+            play sound "entity.wither.spawn" with volume 0.8 and pitch 0.5 at loop-player
+
+    # Lock main doors (Represented by a 15-second hunt timer)
+    wait 15 seconds
+    set {phasmo::game::hunting} to false
+    broadcast "&a&l[!] &7The hunt has ended. The doors have unlocked."
+
+# ---------------------------------------------------------------------------------
+# 4. INVESTIGATION TOOLS & EQUIPMENT INTERACTION
+# ---------------------------------------------------------------------------------
+on right click:
+    if {phasmo::game::active} is true:
+        set {_tool} to uncolored name of player's tool
+        set {_ghost} to {phasmo::game::current_ghost}
+        set {_dist} to distance between player's location and {phasmo::game::ghost_room}
+
+        # --- SANITY WATCH ---
+        if {_tool} is "Sanity Watch":
+            send "&b[Watch] &7Personal Sanity: &e%{phasmo::sanity::%uuid of player%}%&7%% | Average Team Sanity: &e%{phasmo::game::avg_sanity}%&7%%" to player
+
+        # --- THERMOMETER ---
+        else if {_tool} is "Thermometer":
+            if {_dist} <= 6:
+                if ghostHasEvidence({_ghost}, "Freezing") is true:
+                    send "&3[Thermometer] &b-3.2°C (Freezing Temps Detected!)" to player
+                else:
+                    send "&3[Thermometer] &f4.1°C" to player
+            else:
+                send "&3[Thermometer] &f18.5°C" to player
+
+        # --- EMF DETECTOR ---
+        else if {_tool} is "EMF Detector":
+            if {_dist} <= 5:
+                if ghostHasEvidence({_ghost}, "EMF-5") is true:
+                    send "&e[EMF] &c&lLEVEL 5 DETECTED!" to player
+                    play sound "block.note_block.bit" with volume 1 and pitch 2.0 at player
+                else:
+                    send "&e[EMF] &aLevel 2 Activity" to player
+            else:
+                send "&e[EMF] &7Level 1 (No Activity)" to player
+
+        # --- SPIRIT BOX ---
+        else if {_tool} is "Spirit Box":
+            if {_dist} <= 5:
+                if ghostHasEvidence({_ghost}, "Spirit Box") is true:
+                    set {_chance} to random integer between 1 and 4
+                    if {_chance} is 1:
+                        send "&d[Spirit Box] &c&o""BEHIND... YOU...""" to player
+                        play sound "entity.ghast.screaming" with volume 0.5 and pitch 0.5 at player
+                    else:
+                        send "&d[Spirit Box] &7...static..." to player
+                else:
+                    send "&d[Spirit Box] &7...static..." to player
+            else:
+                send "&d[Spirit Box] &7...nothing heard..." to player
+
+        # --- BLUE LIGHT (UV) ---
+        else if {_tool} is "Blue Light":
+            if {_dist} <= 5:
+                if ghostHasEvidence({_ghost}, "Footprints") is true:
+                    send "&9[Blue Light] &bFluorescent footprints glowing on the floor!" to player
+                    play 10 of glowing squid ink at player's location
+
+# --- PLACABLE EVIDENCE ITEMS ---
+on place:
+    if {phasmo::game::active} is true:
+        set {_block} to event-block
+        set {_ghost} to {phasmo::game::current_ghost}
+        set {_dist} to distance between event-location and {phasmo::game::ghost_room}
+
+        # --- FLOWER POT ---
+        if player's tool is flower pot:
+            if {_dist} <= 5:
+                if ghostHasEvidence({_ghost}, "Wilted Flower") is true:
+                    wait 3 seconds
+                    set event-block to dead bush
+                    broadcast "&2[Evidence] &7The flower in the room suddenly wilted!"
+
+        # --- CRUCIFIX ---
+        else if uncolored name of player's tool is "Crucifix":
+            cancel event
+            remove 1 of player's tool from player's inventory
+            set {phasmo::crucifix_placed} to true
+            send "&cPlaced Crucifix. It will absorb 1 hunt near the ghost room." to player
+
+# ---------------------------------------------------------------------------------
+# 5. CURSED OBJECTS
+# ---------------------------------------------------------------------------------
+on right click:
+    if {phasmo::game::active} is true:
+        set {_tool} to uncolored name of player's tool
+
+        # --- JACK IN THE BOX ---
+        if {_tool} is "Jack in the Box":
+            remove 1 of player's tool from player's inventory
+            set {phasmo::sanity::%uuid of player%} to 0
+            broadcast "&4[Cursed Item] %player% played the Jack in the Box! Sanity dropped to 0!"
+            triggerGhostHunt()
+
+        # --- OUIJA BOARD ---
+        else if {_tool} is "Ouija Board":
+            subtract 40 from {phasmo::sanity::%uuid of player%}
+            if {phasmo::sanity::%uuid of player%} < 0:
+                set {phasmo::sanity::%uuid of player%} to 0
+
+            set {_roomDist} to distance between player's location and {phasmo::game::ghost_room}
+            if {_roomDist} <= 8:
+                send "&6[Ouija Board] &fThe board spells out: &c""H-E-R-E""" to player
+            else:
+                send "&6[Ouija Board] &fThe board spells out: &c""F-A-R""" to player
+
+        # --- HAUNTED MIRROR ---
+        else if {_tool} is "Haunted Mirror":
+            subtract 30 from {phasmo::sanity::%uuid of player%}
+            if {phasmo::sanity::%uuid of player%} < 0:
+                set {phasmo::sanity::%uuid of player%} to 0
+
+            set player's compass target to {phasmo::game::ghost_room}
+            send "&b[Haunted Mirror] &7Your compass now points towards the Ghost Room!" to player
+
+# ---------------------------------------------------------------------------------
+# 6. FUSE BOX & ENVIRONMENT MECHANICS
+# ---------------------------------------------------------------------------------
+on right click on lever:
+    if {phasmo::game::active} is true:
+        if {phasmo::fuse::status} is true:
+            add 1 to {phasmo::fuse::lights_on}
+
+            # Fuse trips if too many lights are turned on
+            if {phasmo::fuse::lights_on} > 5:
+                set {phasmo::fuse::status} to false
+                broadcast "&c&l[Fuse Box] &7The circuit breaker tripped! All lights turned off."
+        else:
+            set {phasmo::fuse::status} to true
+            set {phasmo::fuse::lights_on} to 0
+            broadcast "&a&l[Fuse Box] &7The fuse box has been reset. Power restored!"
+
+# ---------------------------------------------------------------------------------
+# 7. UTILITY FUNCTIONS
+# ---------------------------------------------------------------------------------
+function ghostHasEvidence(ghost: text, evidence: text) :: boolean:
+    if {phasmo::ghost::%{_ghost}%::ev1} is {_evidence}:
+        return true
+    if {phasmo::ghost::%{_ghost}%::ev2} is {_evidence}:
+        return true
+    if {phasmo::ghost::%{_ghost}%::ev3} is {_evidence}:
+        return true
+    return false
